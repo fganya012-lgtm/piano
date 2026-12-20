@@ -6,10 +6,12 @@ import {
   applyJudgment,
   calculateAccuracy,
   calculateRank,
+  collectAutoPlayNoteIndices,
   createInitialScoreState,
   findClosestHittableNote,
   getUpcomingChordGroup,
   judgeTimingOffset,
+  loadBestScores,
   saveBestScore,
   sweepMissedNotes,
   type JudgmentGrade,
@@ -18,7 +20,12 @@ import {
   type ScoreState,
   type SongResultSnapshot,
 } from '../game/engine';
-import { KEY_BY_MIDI, MIDI_BY_KEY_CODE } from '../game/notes';
+import {
+  STANDARD_KEYBOARD_SPEC,
+  getKeyboardSpec,
+  type KeyboardMode,
+  type KeyboardSpec,
+} from '../game/notes';
 import type { SongChart } from '../game/songs';
 import { createNoteHighway, type HighwayRig } from './noteHighway';
 import { createGrandPiano, type GrandPianoRig } from './pianoModel';
@@ -64,8 +71,8 @@ const CAMERA_GOALS: Record<CameraPreset, CameraGoal> = {
     target: new THREE.Vector3(0, 2.35, -0.55),
   },
   overhead: {
-    pos: new THREE.Vector3(0, 6.75, 2.35),
-    target: new THREE.Vector3(0, 2.05, -0.55),
+    pos: new THREE.Vector3(0, 7.65, 3.15),
+    target: new THREE.Vector3(0, 2.05, -0.3),
   },
   side: {
     pos: new THREE.Vector3(5.6, 3.65, 3.95),
@@ -103,6 +110,9 @@ export class PianoSceneController {
   private piano: GrandPianoRig;
   private stage: StageEnvironmentRig;
   private highway: HighwayRig;
+  private keyboardSpec: KeyboardSpec = STANDARD_KEYBOARD_SPEC;
+  private maxAnisotropy = 1;
+  private legendsVisible = true;
   private isSoftwareGl: boolean;
   private resizeObserver: ResizeObserver;
 
@@ -115,8 +125,8 @@ export class PianoSceneController {
 
   // Game state
   private gameState: GameState = 'title';
-  private playMode: PlayMode = 'rhythm';
-  private cameraPreset: CameraPreset = 'play';
+  private playMode: PlayMode = 'auto';
+  private cameraPreset: CameraPreset = 'overhead';
   private song: SongChart | null = null;
   private runtimeNotes: RuntimeNote[] = [];
   private songTime = 0;
@@ -131,6 +141,7 @@ export class PianoSceneController {
   private pointerKeyMap = new Map<number, number>(); // pointerId -> midi
   private keyboardHeldKeys = new Set<string>(); // KeyboardEvent.code
   private keyPressCounts = new Map<number, number>(); // midi -> active press source count
+  private autoHeldNotes: Array<{ midi: number; releaseAt: number }> = [];
   private sustainHeld = false;
 
   // Ambient title-screen gentle auto-play sparkle
@@ -178,14 +189,14 @@ export class PianoSceneController {
 
     this.setupLighting();
 
-    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
-    this.stage = createConcertStage(maxAnisotropy);
+    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
+    this.stage = createConcertStage(this.maxAnisotropy);
     this.scene.add(this.stage.group);
 
-    this.piano = createGrandPiano(maxAnisotropy);
+    this.piano = createGrandPiano(this.maxAnisotropy, this.keyboardSpec);
     this.scene.add(this.piano.group);
 
-    this.highway = createNoteHighway(this.piano.keybedY, this.piano.keyBackZ);
+    this.highway = createNoteHighway(this.piano.keybedY, this.piano.keyBackZ, this.keyboardSpec);
     this.scene.add(this.highway.group);
 
     if (!this.isSoftwareGl) {
@@ -282,7 +293,7 @@ export class PianoSceneController {
     let chosen = hits[0];
     for (const h of hits) {
       const m = h.object.userData.midi as number;
-      if (KEY_BY_MIDI.get(m)?.isBlack && h.distance <= chosen.distance + 0.25) {
+      if (this.keyboardSpec.keyByMidi.get(m)?.isBlack && h.distance <= chosen.distance + 0.25) {
         chosen = h;
         break;
       }
@@ -346,7 +357,7 @@ export class PianoSceneController {
     }
 
     if (e.repeat) return;
-    const midi = MIDI_BY_KEY_CODE.get(e.code);
+    const midi = this.keyboardSpec.midiByKeyCode.get(e.code);
     if (midi === undefined) return;
     if (this.keyboardHeldKeys.has(e.code)) return;
 
@@ -366,7 +377,7 @@ export class PianoSceneController {
     }
 
     if (this.keyboardHeldKeys.delete(e.code)) {
-      const midi = MIDI_BY_KEY_CODE.get(e.code);
+      const midi = this.keyboardSpec.midiByKeyCode.get(e.code);
       if (midi !== undefined) {
         this.triggerKeyRelease(midi);
       }
@@ -389,10 +400,14 @@ export class PianoSceneController {
     }
     this.pointerKeyMap.clear();
     for (const code of this.keyboardHeldKeys) {
-      const midi = MIDI_BY_KEY_CODE.get(code);
+      const midi = this.keyboardSpec.midiByKeyCode.get(code);
       if (midi !== undefined) this.triggerKeyRelease(midi);
     }
     this.keyboardHeldKeys.clear();
+    for (const entry of this.autoHeldNotes) {
+      this.triggerKeyRelease(entry.midi);
+    }
+    this.autoHeldNotes = [];
     this.sustainHeld = false;
     pianoSynth.setSustain(false);
   }
@@ -410,8 +425,8 @@ export class PianoSceneController {
     pianoSynth.noteOn(midi, velocity);
     this.callbacks.onActiveKeyChange(midi);
 
-    // Evaluate hit judgment in rhythm / wait modes
-    if (this.gameState === 'playing' && this.playMode !== 'free' && this.song) {
+    // Evaluate hit judgment in rhythm / wait modes (ignore manual judgment during auto demo)
+    if (this.gameState === 'playing' && (this.playMode === 'rhythm' || this.playMode === 'wait') && this.song) {
       const hitWindow = this.playMode === 'wait' ? 0.32 : JUDGMENT_WINDOWS.good;
       const idx = findClosestHittableNote(this.runtimeNotes, midi, this.songTime, hitWindow);
 
@@ -455,7 +470,7 @@ export class PianoSceneController {
     }
 
     // Free play / off-note subtle golden spark feedback
-    const spec = KEY_BY_MIDI.get(midi);
+    const spec = this.keyboardSpec.keyByMidi.get(midi);
     if (spec) {
       this.highway.spawnKeySparks(midi, spec.accentHex, 6);
     }
@@ -487,6 +502,12 @@ export class PianoSceneController {
   }
 
   public setPlayMode(mode: PlayMode): void {
+    if (this.playMode === 'auto' && mode !== 'auto') {
+      for (const entry of this.autoHeldNotes) {
+        this.triggerKeyRelease(entry.midi);
+      }
+      this.autoHeldNotes = [];
+    }
     this.playMode = mode;
     this.emitHud();
   }
@@ -495,7 +516,36 @@ export class PianoSceneController {
     this.cameraPreset = preset;
   }
 
+  public setKeyboardMode(mode: KeyboardMode): void {
+    if (this.keyboardSpec.mode === mode) return;
+    this.clearAllHeldInputs();
+    for (const entry of this.autoHeldNotes) {
+      this.triggerKeyRelease(entry.midi);
+    }
+    this.autoHeldNotes = [];
+    pianoSynth.releaseAll();
+
+    this.keyboardSpec = getKeyboardSpec(mode);
+
+    this.scene.remove(this.piano.group);
+    this.piano.dispose();
+    this.scene.remove(this.highway.group);
+    this.highway.dispose();
+
+    this.piano = createGrandPiano(this.maxAnisotropy, this.keyboardSpec);
+    this.piano.setLegendsVisible(this.legendsVisible);
+    this.scene.add(this.piano.group);
+
+    this.highway = createNoteHighway(this.piano.keybedY, this.piano.keyBackZ, this.keyboardSpec);
+    this.scene.add(this.highway.group);
+
+    if (this.song) {
+      this.emitHud();
+    }
+  }
+
   public setLegendsVisible(visible: boolean): void {
+    this.legendsVisible = visible;
     this.piano.setLegendsVisible(visible);
   }
 
@@ -505,6 +555,10 @@ export class PianoSceneController {
   }
 
   public loadSong(song: SongChart): void {
+    for (const entry of this.autoHeldNotes) {
+      this.triggerKeyRelease(entry.midi);
+    }
+    this.autoHeldNotes = [];
     this.song = song;
     this.runtimeNotes = song.notes.map((n) => ({
       id: n.id,
@@ -534,7 +588,7 @@ export class PianoSceneController {
     const targetKeys: TargetKeyHint[] = [];
     if (this.gameState === 'playing' && this.playMode !== 'free' && this.song) {
       for (const midi of this.currentTargetMidis) {
-        const spec = KEY_BY_MIDI.get(midi);
+        const spec = this.keyboardSpec.keyByMidi.get(midi);
         if (spec) {
           targetKeys.push({
             midi: spec.midi,
@@ -565,23 +619,128 @@ export class PianoSceneController {
   }
 
   private updateCamera(dt: number): void {
-    const isNarrow = this.camera.aspect < 0.85;
-    const narrowPullback = isNarrow ? (0.85 - this.camera.aspect) * 7.8 : 0;
+    const aspect = Math.max(0.35, this.camera.aspect);
+    const vHeight = this.container.clientHeight || window.innerHeight || 720;
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const tanHalfH = aspect * tanHalfV;
+
+    const isShortLandscape = vHeight < 520 && aspect >= 1.2;
+    // Scale camera distance smoothly when switched from 24-key standard (3.516) to 37-key complex (5.532)
+    const widthRatio = Math.max(1, this.keyboardSpec.totalWidth / STANDARD_KEYBOARD_SPEC.totalWidth);
+    const complexScale = 1 + (widthRatio - 1) * 0.88;
 
     if (this.gameState === 'title') {
-      // Frame the grand piano gracefully in the right 2/3, leaving calm negative space on the left for title lockup
       const sway = Math.sin(this.elapsedTotal * 0.28) * 0.42;
-      _camGoalPos.set(-3.1 + sway, 3.55 + Math.cos(this.elapsedTotal * 0.2) * 0.14, 6.8 + narrowPullback);
-      _camGoalTarget.set(-0.65, 1.8, -0.95);
+      if (aspect < 0.95) {
+        // Portrait title: pull back so the grand piano fits cleanly across narrow screens
+        const requiredZ = (2.65 * widthRatio) / Math.max(0.14, tanHalfH);
+        _camGoalPos.set(-0.9 + sway * 0.5, 4.15 + (widthRatio - 1) * 1.15, Math.max(8.2, requiredZ));
+        _camGoalTarget.set(0.0, 1.55, -0.65);
+      } else if (isShortLandscape) {
+        // Short mobile landscape title: pull back slightly so full piano sits clear of compact left panel
+        _camGoalPos.set(
+          (-3.4 + sway * 0.65) * complexScale,
+          3.95 + (widthRatio - 1) * 1.05 + Math.cos(this.elapsedTotal * 0.2) * 0.12,
+          7.95 * complexScale,
+        );
+        _camGoalTarget.set(-0.95 * (1 + (widthRatio - 1) * 0.35), 1.82, -0.85);
+      } else {
+        // Desktop/landscape title: frame piano in right 2/3 leaving negative space for lockup
+        _camGoalPos.set(
+          (-3.1 + sway) * complexScale,
+          3.55 + (widthRatio - 1) * 0.95 + Math.cos(this.elapsedTotal * 0.2) * 0.14,
+          6.8 * complexScale,
+        );
+        _camGoalTarget.set(-0.65 * (1 + (widthRatio - 1) * 0.35), 1.8, -0.95);
+      }
     } else {
       const preset = CAMERA_GOALS[this.cameraPreset];
-      _camGoalPos.copy(preset.pos);
-      _camGoalPos.z += narrowPullback;
-      _camGoalPos.y += narrowPullback * 0.45;
-      _camGoalTarget.copy(preset.target);
+      const fitHalfWidth = this.keyboardSpec.totalWidth / 2 + 0.42;
+
+      if (this.cameraPreset === 'play' && aspect < 1.15) {
+        // Portrait mobile: compute exact horizontal frustum pullback so ALL keys (plus cheek blocks) fit with side margins
+        const frontKeyZ = 1.44;
+        const requiredDistFromFront = fitHalfWidth / Math.max(0.14, tanHalfH);
+        const targetZ = -0.35;
+        const targetY = 1.92;
+        const camZ = frontKeyZ + requiredDistFromFront * 0.96;
+        const camY = targetY + (camZ - targetZ) * 0.42;
+        _camGoalPos.set(0, camY, camZ);
+        _camGoalTarget.set(0, targetY, targetZ);
+      } else if (this.cameraPreset === 'overhead' && aspect < 1.15) {
+        // Overhead portrait: preserve steep top-down angle while pulling back along sightline so all keys fit
+        const offsetX = preset.pos.x - preset.target.x;
+        const offsetY = preset.pos.y - preset.target.y;
+        const offsetZ = preset.pos.z - preset.target.z;
+        const baseDist = Math.hypot(offsetX, offsetY, offsetZ);
+        const requiredDist = (fitHalfWidth * 1.2) / Math.max(0.14, tanHalfH);
+        const scale = Math.max(1.0, requiredDist / baseDist);
+        _camGoalTarget.copy(preset.target);
+        _camGoalPos.set(
+          preset.target.x + offsetX * scale,
+          preset.target.y + offsetY * scale,
+          preset.target.z + offsetZ * scale,
+        );
+      } else if (this.cameraPreset === 'overhead' && isShortLandscape) {
+        // Short mobile landscape: ensure entire keyboard width stays comfortably inside viewport above dock
+        const requiredHalfDist = fitHalfWidth / Math.max(0.28, tanHalfH);
+        const offsetX = 0;
+        const offsetY = 8.25 - 2.02;
+        const offsetZ = 3.65 - -0.38;
+        const baseDist = Math.hypot(offsetX, offsetY, offsetZ);
+        const scale = Math.max(1.0, (requiredHalfDist * 1.18) / baseDist);
+        _camGoalTarget.set(0, 2.02, -0.38);
+        _camGoalPos.set(0, 2.02 + offsetY * scale, -0.38 + offsetZ * scale);
+      } else if (this.cameraPreset === 'play' && isShortLandscape) {
+        const requiredHalfDist = fitHalfWidth / Math.max(0.28, tanHalfH);
+        const offsetY = 5.15 - 2.05;
+        const offsetZ = 7.35 - -0.2;
+        const baseDist = Math.hypot(offsetY, offsetZ);
+        const scale = Math.max(1.0, (requiredHalfDist * 1.12) / baseDist);
+        _camGoalTarget.set(0, 2.05, -0.2);
+        _camGoalPos.set(0, 2.05 + offsetY * scale, -0.2 + offsetZ * scale);
+      } else if (this.cameraPreset === 'side' && isShortLandscape) {
+        const offsetX = 6.5 - -0.25;
+        const offsetY = 4.15 - 1.9;
+        const offsetZ = 4.65 - -0.75;
+        _camGoalTarget.set(-0.25, 1.9, -0.75);
+        _camGoalPos.set(
+          -0.25 + offsetX * complexScale,
+          1.9 + offsetY * complexScale,
+          -0.75 + offsetZ * complexScale,
+        );
+      } else if (aspect < 1.15) {
+        // Side view on portrait: guarantee horizontal keybed fit along sightline
+        const offsetX = preset.pos.x - preset.target.x;
+        const offsetY = preset.pos.y - preset.target.y;
+        const offsetZ = preset.pos.z - preset.target.z;
+        const baseDist = Math.hypot(offsetX, offsetY, offsetZ);
+        const requiredDist = (fitHalfWidth * 1.12) / Math.max(0.14, tanHalfH);
+        const scale = Math.max(1.0, requiredDist / baseDist);
+        _camGoalTarget.copy(preset.target);
+        _camGoalPos.set(
+          preset.target.x + offsetX * scale,
+          preset.target.y + offsetY * scale,
+          preset.target.z + offsetZ * scale,
+        );
+      } else {
+        // Desktop playing views: pull back along sightline smoothly when 37-key complex mode is active
+        const offsetX = preset.pos.x - preset.target.x;
+        const offsetY = preset.pos.y - preset.target.y;
+        const offsetZ = preset.pos.z - preset.target.z;
+        const baseDist = Math.hypot(offsetX, offsetY, offsetZ);
+        const requiredDist = (fitHalfWidth * 1.14) / Math.max(0.28, tanHalfH);
+        const scale = Math.max(1.0, requiredDist / baseDist);
+        _camGoalTarget.copy(preset.target);
+        _camGoalPos.set(
+          preset.target.x + offsetX * scale,
+          preset.target.y + offsetY * scale,
+          preset.target.z + offsetZ * scale,
+        );
+      }
     }
 
-    const alpha = 1 - Math.exp(-4.5 * dt);
+    const alpha = 1 - Math.exp(-5.0 * dt);
     this.camera.position.lerp(_camGoalPos, alpha);
     _currentLook.lerp(_camGoalTarget, alpha);
     this.camera.lookAt(_currentLook);
@@ -633,6 +792,68 @@ export class PianoSceneController {
 
       if (!pausedForWait) {
         this.songTime += dt * this.speedScale;
+      }
+
+      // Auto-play demo mode: release finished notes and trigger due notes/chords automatically
+      if (this.playMode === 'auto') {
+        if (this.autoHeldNotes.length > 0) {
+          const remaining: Array<{ midi: number; releaseAt: number }> = [];
+          for (const entry of this.autoHeldNotes) {
+            if (this.songTime >= entry.releaseAt) {
+              this.triggerKeyRelease(entry.midi);
+            } else {
+              remaining.push(entry);
+            }
+          }
+          this.autoHeldNotes = remaining;
+        }
+
+        const dueIndices = collectAutoPlayNoteIndices(this.runtimeNotes, this.songTime);
+        if (dueIndices.length > 0) {
+          const waveGroups = new Map<number, number[]>();
+          for (const idx of dueIndices) {
+            const note = this.runtimeNotes[idx];
+            note.state = 'hit';
+            this.scoreState = applyJudgment(this.scoreState, 'perfect');
+
+            const prevCount = this.keyPressCounts.get(note.midi) ?? 0;
+            this.keyPressCounts.set(note.midi, prevCount + 1);
+            const rig = this.piano.keys.get(note.midi);
+            if (rig) {
+              rig.pressTarget = 1;
+              rig.glowIntensity = 1.0;
+            }
+            pianoSynth.noteOn(note.midi, note.velocity);
+            this.callbacks.onActiveKeyChange(note.midi);
+
+            const holdDuration = Math.max(0.18, Math.min(note.duration * 0.92, 2.2));
+            this.autoHeldNotes.push({
+              midi: note.midi,
+              releaseAt: this.songTime + holdDuration,
+            });
+
+            // Group simultaneous notes for cohesive chord shockwaves
+            const groupKey = Math.round(note.time / 0.06);
+            const group = waveGroups.get(groupKey) ?? [];
+            if (!group.includes(note.midi)) {
+              group.push(note.midi);
+            }
+            waveGroups.set(groupKey, group);
+          }
+
+          this.highway.pulseHitLine('perfect');
+          for (const groupMidis of waveGroups.values()) {
+            const isChord = groupMidis.length >= 2;
+            const sparkCount = isChord ? 22 : 12;
+            for (const midi of groupMidis) {
+              this.highway.spawnKeySparks(midi, 0xffdf7a, sparkCount, isChord);
+            }
+            if (isChord) {
+              this.highway.spawnChordWave(groupMidis, 0xffdf7a);
+            }
+          }
+          this.emitHud();
+        }
       }
 
       // Sweep missed notes in rhythm mode
@@ -694,9 +915,14 @@ export class PianoSceneController {
         this.completedSent = true;
         this.currentTargetMidis = [];
         this.currentTargetReady = false;
+        const isDemo = this.playMode === 'auto';
         const accuracy = calculateAccuracy(this.scoreState);
-        const bestScore = saveBestScore(this.song.id, this.scoreState.score);
-        pianoSynth.playChime('victory');
+        const bestScore = isDemo
+          ? (loadBestScores()[this.song.id] ?? 0)
+          : saveBestScore(this.song.id, this.scoreState.score);
+        if (!isDemo) {
+          pianoSynth.playChime('victory');
+        }
         this.callbacks.onSongComplete({
           songId: this.song.id,
           songTitle: this.song.title,
@@ -710,6 +936,7 @@ export class PianoSceneController {
           good: this.scoreState.good,
           miss: this.scoreState.miss,
           totalNotes: this.scoreState.totalNotes,
+          isDemo,
         });
       }
     } else if (this.gameState === 'playing' && this.playMode === 'free') {

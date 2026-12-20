@@ -1,5 +1,5 @@
 export type JudgmentGrade = 'perfect' | 'great' | 'good' | 'miss';
-export type PlayMode = 'rhythm' | 'wait' | 'free';
+export type PlayMode = 'rhythm' | 'wait' | 'free' | 'auto';
 export type ScoreRank = 'S' | 'A' | 'B' | 'C';
 
 export const JUDGMENT_WINDOWS = {
@@ -49,6 +49,7 @@ export interface SongResultSnapshot {
   good: number;
   miss: number;
   totalNotes: number;
+  isDemo?: boolean;
 }
 
 export function createInitialScoreState(totalNotes: number): ScoreState {
@@ -175,6 +176,26 @@ export function sweepMissedNotes(
   return missed;
 }
 
+/**
+ * Returns indices of all pending notes whose scheduled time has been reached
+ * so auto-play demo mode can trigger them in order without user input.
+ */
+export function collectAutoPlayNoteIndices(
+  notes: RuntimeNote[],
+  songTimeSec: number,
+): number[] {
+  const due: number[] = [];
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    if (n.state === 'pending' && n.time <= songTimeSec) {
+      due.push(i);
+    } else if (n.time > songTimeSec) {
+      break;
+    }
+  }
+  return due;
+}
+
 export interface UpcomingChordGroup {
   notes: RuntimeNote[];
   timeUntilSec: number;
@@ -228,6 +249,36 @@ export function getUpcomingChordGroup(
 }
 
 const BEST_SCORE_STORAGE_KEY = 'qinjing_piano_best_scores_v1';
+const PLAY_MODE_STORAGE_KEY = 'qinjing_piano_play_mode_v1';
+const VALID_PLAY_MODES: readonly PlayMode[] = ['wait', 'rhythm', 'free', 'auto'];
+
+export function isPlayMode(value: unknown): value is PlayMode {
+  return typeof value === 'string' && VALID_PLAY_MODES.includes(value as PlayMode);
+}
+
+/**
+ * Resolves the initial play mode: defaults to 'auto' on a user's first visit
+ * (no stored preference), and restores the user's last chosen mode thereafter.
+ */
+export function resolveInitialPlayMode(storedValue: string | null | undefined): PlayMode {
+  return isPlayMode(storedValue) ? storedValue : 'auto';
+}
+
+export function loadPreferredPlayMode(): PlayMode {
+  try {
+    return resolveInitialPlayMode(window.localStorage.getItem(PLAY_MODE_STORAGE_KEY));
+  } catch {
+    return 'auto';
+  }
+}
+
+export function savePreferredPlayMode(mode: PlayMode): void {
+  try {
+    window.localStorage.setItem(PLAY_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors in private mode
+  }
+}
 
 export function loadBestScores(): Record<string, number> {
   try {

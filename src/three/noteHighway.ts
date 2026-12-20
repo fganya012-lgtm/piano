@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import {
-  KEYBOARD_TOTAL_WIDTH,
-  KEY_BY_MIDI,
-  WHITE_KEYS,
+  STANDARD_KEYBOARD_SPEC,
   WHITE_KEY_PITCH,
+  type KeyboardSpec,
 } from '../game/notes';
 import type { JudgmentGrade, RuntimeNote } from '../game/engine';
 
@@ -26,9 +25,9 @@ export interface HighwayRig {
 
 const TRACK_LENGTH = 4.9;
 const TRACK_TILT_RAD = 0.62;
-const MAX_VISIBLE_NOTES = 64;
+const MAX_VISIBLE_NOTES = 72;
 const MAX_BEAT_LINES = 8;
-const MAX_LANE_BEAMS = 6;
+const MAX_LANE_BEAMS = 8;
 const MAX_CHORD_BRIDGES = 12;
 const MAX_SHOCKWAVES = 16;
 const MAX_KEY_BEAMS = 8;
@@ -70,12 +69,19 @@ const _quat = new THREE.Quaternion();
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 
-export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig {
+export function createNoteHighway(
+  keybedY: number,
+  keyBackZ: number,
+  keyboardSpec: KeyboardSpec = STANDARD_KEYBOARD_SPEC,
+): HighwayRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
     return item;
   };
+  const kbWidth = keyboardSpec.totalWidth;
+  const whiteKeys = keyboardSpec.whiteKeys;
+  const keyByMidi = keyboardSpec.keyByMidi;
 
   const group = new THREE.Group();
   group.name = 'NoteHighway';
@@ -86,7 +92,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
   group.add(trackPlane);
 
   // Dark obsidian translucent guide bed
-  const bedGeo = track(new THREE.PlaneGeometry(KEYBOARD_TOTAL_WIDTH + 0.18, TRACK_LENGTH));
+  const bedGeo = track(new THREE.PlaneGeometry(kbWidth + 0.18, TRACK_LENGTH));
   bedGeo.rotateX(-Math.PI / 2);
   const bedMat = track(
     new THREE.MeshBasicMaterial({
@@ -113,10 +119,10 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
     }),
   );
   const leftRail = new THREE.Mesh(railGeo, railMat);
-  leftRail.position.set(-(KEYBOARD_TOTAL_WIDTH / 2 + 0.09), 0.02, -TRACK_LENGTH / 2);
+  leftRail.position.set(-(kbWidth / 2 + 0.09), 0.02, -TRACK_LENGTH / 2);
   trackPlane.add(leftRail);
   const rightRail = new THREE.Mesh(railGeo, railMat);
-  rightRail.position.set(KEYBOARD_TOTAL_WIDTH / 2 + 0.09, 0.02, -TRACK_LENGTH / 2);
+  rightRail.position.set(kbWidth / 2 + 0.09, 0.02, -TRACK_LENGTH / 2);
   trackPlane.add(rightRail);
 
   // Vertical lane dividers aligned with white key gaps
@@ -130,9 +136,9 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
       depthWrite: false,
     }),
   );
-  const dividerInst = new THREE.InstancedMesh(dividerGeo, dividerMat, WHITE_KEYS.length - 1);
-  for (let i = 0; i < WHITE_KEYS.length - 1; i++) {
-    const x = WHITE_KEYS[i].x + WHITE_KEY_PITCH / 2;
+  const dividerInst = new THREE.InstancedMesh(dividerGeo, dividerMat, whiteKeys.length - 1);
+  for (let i = 0; i < whiteKeys.length - 1; i++) {
+    const x = whiteKeys[i].x + WHITE_KEY_PITCH / 2;
     _pos.set(x, 0.008, -TRACK_LENGTH / 2);
     _quat.identity();
     _scale.set(1, 1, 1);
@@ -144,7 +150,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
   trackPlane.add(dividerInst);
 
   // Glowing horizontal hit-line bar
-  const hitLineGeo = track(new THREE.BoxGeometry(KEYBOARD_TOTAL_WIDTH + 0.18, 0.036, 0.078));
+  const hitLineGeo = track(new THREE.BoxGeometry(kbWidth + 0.18, 0.036, 0.078));
   const hitLineMat = track(
     new THREE.MeshBasicMaterial({
       color: 0xf4d88c,
@@ -200,7 +206,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
   }
 
   // Descending beat guide lines
-  const beatGeo = track(new THREE.PlaneGeometry(KEYBOARD_TOTAL_WIDTH, 0.024));
+  const beatGeo = track(new THREE.PlaneGeometry(kbWidth, 0.024));
   beatGeo.rotateX(-Math.PI / 2);
   const beatMat = track(
     new THREE.MeshBasicMaterial({
@@ -376,7 +382,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
         const dtEnd = n.time + n.duration - songTimeSec;
         if (dtEnd < -0.35 || dtStart > leadTimeSec) continue;
 
-        const keySpec = KEY_BY_MIDI.get(n.midi);
+        const keySpec = keyByMidi.get(n.midi);
         if (!keySpec) continue;
 
         const clampedStart = Math.max(-0.28, dtStart);
@@ -440,7 +446,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
       for (let i = 0; i < MAX_LANE_BEAMS; i++) {
         const beam = laneBeams[i];
         const midi = targetMidis[i];
-        const spec = midi !== undefined ? KEY_BY_MIDI.get(midi) : undefined;
+        const spec = midi !== undefined ? keyByMidi.get(midi) : undefined;
         if (!spec) {
           beam.mesh.visible = false;
           continue;
@@ -475,7 +481,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
       else hitLineTargetColor.setHex(0xc44c4c);
     },
     spawnKeySparks(midi: number, colorHex: number, count: number, isChord = false) {
-      const spec = KEY_BY_MIDI.get(midi);
+      const spec = keyByMidi.get(midi);
       if (!spec) return;
 
       // Spark particle fountain
@@ -528,7 +534,7 @@ export function createNoteHighway(keybedY: number, keyBackZ: number): HighwayRig
       let sumX = 0;
       let count = 0;
       for (const m of midis) {
-        const s = KEY_BY_MIDI.get(m);
+        const s = keyByMidi.get(m);
         if (s) {
           sumX += s.x;
           count++;

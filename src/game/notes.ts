@@ -61,7 +61,38 @@ const BLACK_KEY_OFFSETS: Record<string, number> = {
   'A#': 0.55,
 };
 
+export type KeyboardMode = 'standard' | 'complex';
+
+export interface KeyboardSpec {
+  mode: KeyboardMode;
+  label: string;
+  firstMidi: number;
+  lastMidi: number;
+  whiteKeyCount: number;
+  totalWidth: number;
+  keys: readonly PianoKeySpec[];
+  keyByMidi: ReadonlyMap<number, PianoKeySpec>;
+  midiByKeyCode: ReadonlyMap<string, number>;
+  whiteKeys: readonly PianoKeySpec[];
+  blackKeys: readonly PianoKeySpec[];
+}
+
+export const KEYBOARD_MODE_STORAGE_KEY = 'qinjing_keyboard_mode_v1';
+
 const KEY_BINDINGS: Record<number, { code: string; label: string }> = {
+  // Bass octave C3 - B3 (complex mode only: number row + -=)
+  48: { code: 'Digit1', label: '1' },
+  49: { code: 'Digit2', label: '2' },
+  50: { code: 'Digit3', label: '3' },
+  51: { code: 'Digit4', label: '4' },
+  52: { code: 'Digit5', label: '5' },
+  53: { code: 'Digit6', label: '6' },
+  54: { code: 'Digit7', label: '7' },
+  55: { code: 'Digit8', label: '8' },
+  56: { code: 'Digit9', label: '9' },
+  57: { code: 'Digit0', label: '0' },
+  58: { code: 'Minus', label: '-' },
+  59: { code: 'Equal', label: '=' },
   // Lower octave C4 - B4 (home row + top row sharps)
   60: { code: 'KeyA', label: 'A' },
   61: { code: 'KeyW', label: 'W' },
@@ -88,23 +119,39 @@ const KEY_BINDINGS: Record<number, { code: string; label: string }> = {
   81: { code: 'KeyB', label: 'B' },
   82: { code: 'KeyN', label: 'N' },
   83: { code: 'KeyM', label: 'M' },
+  // Top C6 (complex mode only)
+  84: { code: 'Quote', label: "'" },
 };
 
-export const FIRST_MIDI = 60; // C4
-export const LAST_MIDI = 83;  // B5
+export const FIRST_MIDI = 60; // C4 (standard)
+export const LAST_MIDI = 83;  // B5 (standard)
 export const WHITE_KEY_COUNT = 14;
 export const KEYBOARD_TOTAL_WIDTH = WHITE_KEY_COUNT * WHITE_KEY_PITCH - WHITE_KEY_GAP;
+
+export const COMPLEX_FIRST_MIDI = 48; // C3
+export const COMPLEX_LAST_MIDI = 84;  // C6
+export const COMPLEX_WHITE_KEY_COUNT = 22;
+export const COMPLEX_KEYBOARD_TOTAL_WIDTH =
+  COMPLEX_WHITE_KEY_COUNT * WHITE_KEY_PITCH - WHITE_KEY_GAP;
 
 export function midiToFrequency(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-export function buildPianoKeys(): PianoKeySpec[] {
+export function buildPianoKeys(
+  firstMidi: number = FIRST_MIDI,
+  lastMidi: number = LAST_MIDI,
+): PianoKeySpec[] {
+  let whiteCount = 0;
+  for (let midi = firstMidi; midi <= lastMidi; midi++) {
+    if (!PITCH_NAMES[midi % 12].includes('#')) whiteCount += 1;
+  }
+  const totalWidth = whiteCount * WHITE_KEY_PITCH - WHITE_KEY_GAP;
+  const leftEdge = -totalWidth / 2;
   const keys: PianoKeySpec[] = [];
-  const leftEdge = -KEYBOARD_TOTAL_WIDTH / 2;
   let currentWhite = -1;
 
-  for (let midi = FIRST_MIDI; midi <= LAST_MIDI; midi++) {
+  for (let midi = firstMidi; midi <= lastMidi; midi++) {
     const pitchClass = PITCH_NAMES[midi % 12];
     const octave = Math.floor(midi / 12) - 1;
     const isBlack = pitchClass.includes('#');
@@ -142,15 +189,60 @@ export function buildPianoKeys(): PianoKeySpec[] {
   return keys;
 }
 
-export const PIANO_KEYS: readonly PianoKeySpec[] = buildPianoKeys();
+function createKeyboardSpec(mode: KeyboardMode): KeyboardSpec {
+  const isComplex = mode === 'complex';
+  const firstMidi = isComplex ? COMPLEX_FIRST_MIDI : FIRST_MIDI;
+  const lastMidi = isComplex ? COMPLEX_LAST_MIDI : LAST_MIDI;
+  const keys = buildPianoKeys(firstMidi, lastMidi);
+  const whiteKeys = keys.filter((k) => !k.isBlack);
+  const blackKeys = keys.filter((k) => k.isBlack);
+  const totalWidth = whiteKeys.length * WHITE_KEY_PITCH - WHITE_KEY_GAP;
+  return {
+    mode,
+    label: isComplex ? '复杂 37键' : '标准 24键',
+    firstMidi,
+    lastMidi,
+    whiteKeyCount: whiteKeys.length,
+    totalWidth,
+    keys,
+    keyByMidi: new Map(keys.map((k) => [k.midi, k])),
+    midiByKeyCode: new Map(keys.filter((k) => k.keyCode).map((k) => [k.keyCode, k.midi])),
+    whiteKeys,
+    blackKeys,
+  };
+}
 
-export const KEY_BY_MIDI: ReadonlyMap<number, PianoKeySpec> = new Map(
-  PIANO_KEYS.map((k) => [k.midi, k]),
-);
+export const STANDARD_KEYBOARD_SPEC: KeyboardSpec = createKeyboardSpec('standard');
+export const COMPLEX_KEYBOARD_SPEC: KeyboardSpec = createKeyboardSpec('complex');
 
-export const MIDI_BY_KEY_CODE: ReadonlyMap<string, number> = new Map(
-  PIANO_KEYS.filter((k) => k.keyCode).map((k) => [k.keyCode, k.midi]),
-);
+export function getKeyboardSpec(mode: KeyboardMode): KeyboardSpec {
+  return mode === 'complex' ? COMPLEX_KEYBOARD_SPEC : STANDARD_KEYBOARD_SPEC;
+}
 
-export const WHITE_KEYS: readonly PianoKeySpec[] = PIANO_KEYS.filter((k) => !k.isBlack);
-export const BLACK_KEYS: readonly PianoKeySpec[] = PIANO_KEYS.filter((k) => k.isBlack);
+export function loadKeyboardMode(): KeyboardMode {
+  try {
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(KEYBOARD_MODE_STORAGE_KEY);
+      if (saved === 'standard' || saved === 'complex') return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'standard';
+}
+
+export function saveKeyboardMode(mode: KeyboardMode): void {
+  try {
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      localStorage.setItem(KEYBOARD_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export const PIANO_KEYS: readonly PianoKeySpec[] = STANDARD_KEYBOARD_SPEC.keys;
+export const KEY_BY_MIDI: ReadonlyMap<number, PianoKeySpec> = STANDARD_KEYBOARD_SPEC.keyByMidi;
+export const MIDI_BY_KEY_CODE: ReadonlyMap<string, number> = STANDARD_KEYBOARD_SPEC.midiByKeyCode;
+export const WHITE_KEYS: readonly PianoKeySpec[] = STANDARD_KEYBOARD_SPEC.whiteKeys;
+export const BLACK_KEYS: readonly PianoKeySpec[] = STANDARD_KEYBOARD_SPEC.blackKeys;

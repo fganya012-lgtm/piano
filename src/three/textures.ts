@@ -218,8 +218,8 @@ export function createBrandNameplateTexture(maxAnisotropy: number): THREE.Canvas
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#e6c882';
-  ctx.font = '600 54px "Songti SC", "STSong", "Noto Serif SC", Georgia, serif';
-  ctx.fillText('琴 境', w / 2, h / 2);
+  ctx.font = '600 50px "Songti SC", "STSong", "Noto Serif SC", Georgia, serif';
+  ctx.fillText('3D 钢琴', w / 2, h / 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

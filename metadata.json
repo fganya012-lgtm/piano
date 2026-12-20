@@ -1,5 +1,5 @@
 {
-  "name": "琴境 · 3D 钢琴",
+  "name": "3D 钢琴",
   "description": "沉浸式 3D 三角钢琴节奏演奏与自由弹奏游戏，支持经典曲目跟弹、实时判定与多视角欣赏。",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

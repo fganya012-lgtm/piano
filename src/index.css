@@ -23,6 +23,7 @@ body,
 #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -30,7 +31,13 @@ body,
   color: var(--text-ivory);
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
-  touch-action: none;
+  touch-action: manipulation;
+}
+
+.scroll-panel {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .font-display {
@@ -46,8 +53,9 @@ body,
 .canvas-host {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;

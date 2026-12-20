@@ -34,14 +34,47 @@ export class PianoSynth {
   private sustainActive = false;
   private volume = 0.85;
 
+  private unlocked = false;
+
   public unlock(): void {
+    try {
+      // On iOS Safari 16.4+, switch audio session to 'playback' so the piano plays even if the ring/silent switch is ON
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Ignore unsupported audioSession API
+    }
+
     if (!this.ctx) {
       this.initContext();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    // Handle both 'suspended' AND iOS 'interrupted' states (e.g. after switching apps or locking screen)
+    if (ctx.state !== 'running') {
+      void ctx.resume().catch(() => {
         // Ignore autoplay restrictions before gesture
       });
+    }
+
+    // Play a 1-sample silent buffer synchronously inside the user gesture to wake iOS WebKit / WeChat audio hardware
+    if (!this.unlocked || ctx.state !== 'running') {
+      try {
+        const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+        if (typeof source.stop === 'function') {
+          source.stop(0);
+        }
+        this.unlocked = true;
+      } catch {
+        // Ignore if blocked before gesture
+      }
     }
   }
 
@@ -87,7 +120,13 @@ export class PianoSynth {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx({ latencyHint: 'interactive' });
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtx({ latencyHint: 'interactive' });
+    } catch {
+      // Older Safari/WebView throws if latencyHint option is unsupported
+      ctx = new AudioCtx();
+    }
     this.ctx = ctx;
 
     // Gentle mastering compressor so big polyphonic chords stay warm & clean
@@ -102,19 +141,26 @@ export class PianoSynth {
     masterGain.gain.value = this.muted ? 0 : this.volume;
 
     const dryGain = ctx.createGain();
-    dryGain.gain.value = 0.82;
+    dryGain.gain.value = 0.86;
 
     const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.28;
-
-    const convolver = ctx.createConvolver();
-    convolver.buffer = this.createConcertHallImpulse(ctx, 2.35, 2.6);
+    wetGain.gain.value = 0.25;
 
     dryGain.connect(compressor);
-    wetGain.connect(convolver);
-    convolver.connect(compressor);
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
+
+    // Optional hall reverb: guard so any mobile WebView quirk never breaks dry piano playback
+    let convolver: ConvolverNode | null = null;
+    try {
+      const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
+      convolver = ctx.createConvolver();
+      convolver.buffer = this.createConcertHallImpulse(ctx, isMobile ? 1.45 : 2.15, 2.6);
+      wetGain.connect(convolver);
+      convolver.connect(compressor);
+    } catch {
+      wetGain.connect(compressor);
+    }
 
     this.compressor = compressor;
     this.masterGain = masterGain;
@@ -177,14 +223,23 @@ export class PianoSynth {
     const voiceGain = this.ctx.createGain();
     voiceGain.gain.setValueAtTime(0.0001, now);
     // Crisp felt attack with slight bloom
-    const peakGain = 0.24 * vel * (1.08 - reg * 0.16);
+    const peakGain = 0.26 * vel * (1.08 - reg * 0.16);
     voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.006);
     voiceGain.gain.exponentialRampToValueAtTime(peakGain * 0.54, now + 0.12);
     voiceGain.gain.exponentialRampToValueAtTime(0.0008, now + decaySec);
 
-    // Subtle stereo panning matching piano bass-left -> treble-right
-    const pan = this.ctx.createStereoPanner();
-    pan.pan.value = Math.max(-0.55, Math.min(0.55, (midi - 71.5) / 22));
+    // Subtle stereo panning matching piano bass-left -> treble-right (safe fallback for older mobile WebViews)
+    let outputNode: AudioNode = voiceGain;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      try {
+        const pan = this.ctx.createStereoPanner();
+        pan.pan.value = Math.max(-0.55, Math.min(0.55, (midi - 71.5) / 22));
+        voiceGain.connect(pan);
+        outputNode = pan;
+      } catch {
+        outputNode = voiceGain;
+      }
+    }
 
     // Velocity-sensitive warm low-pass filter sweep
     const filter = this.ctx.createBiquadFilter();
@@ -247,9 +302,8 @@ export class PianoSynth {
     }
 
     filter.connect(voiceGain);
-    voiceGain.connect(pan);
-    pan.connect(this.dryGain);
-    pan.connect(this.wetGain);
+    outputNode.connect(this.dryGain);
+    outputNode.connect(this.wetGain);
 
     const oscillators = [osc1, osc2, osc3, osc4];
     for (const o of oscillators) {

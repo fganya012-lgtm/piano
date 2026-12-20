@@ -3,11 +3,11 @@ import {
   BLACK_KEY_HEIGHT,
   BLACK_KEY_LENGTH,
   BLACK_KEY_WIDTH,
-  KEYBOARD_TOTAL_WIDTH,
-  PIANO_KEYS,
+  STANDARD_KEYBOARD_SPEC,
   WHITE_KEY_HEIGHT,
   WHITE_KEY_LENGTH,
   WHITE_KEY_WIDTH,
+  type KeyboardSpec,
   type PianoKeySpec,
 } from '../game/notes';
 import {
@@ -58,7 +58,10 @@ const _color = new THREE.Color();
 const _baseStringColor = new THREE.Color(0xd2b372);
 const _activeStringColor = new THREE.Color(0xffdfa0);
 
-export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
+export function createGrandPiano(
+  maxAnisotropy: number,
+  keyboardSpec: KeyboardSpec = STANDARD_KEYBOARD_SPEC,
+): GrandPianoRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
@@ -70,7 +73,9 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
 
   const keybedY = 1.62;
   const keyBackZ = 0.0;
-  const bodyW = KEYBOARD_TOTAL_WIDTH + 0.56;
+  const kbWidth = keyboardSpec.totalWidth;
+  const kbKeys = keyboardSpec.keys;
+  const bodyW = kbWidth + 0.56;
   const halfW = bodyW / 2;
 
   // --- Shared PBR Materials (contrasting roughness & metalness across adjacent parts) ---
@@ -186,11 +191,13 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   harpGroup.position.y = keybedY + 0.6;
   group.add(harpGroup);
 
+  // Harp struts scaled proportionally to piano body width
+  const strutScale = halfW / 2.038;
   const strutGeo = track(new THREE.BoxGeometry(0.085, 0.075, 2.55));
   const strutPositions: Array<[number, number, number]> = [
-    [-0.95, -1.55, 0.04],
-    [-0.22, -1.62, -0.05],
-    [0.52, -1.42, -0.16],
+    [-0.95 * strutScale, -1.55, 0.04],
+    [-0.22 * strutScale, -1.62, -0.05],
+    [0.52 * strutScale, -1.42, -0.16],
   ];
   for (const [sx, sz, rotY] of strutPositions) {
     const strut = new THREE.Mesh(strutGeo, brushedBrassMat);
@@ -205,8 +212,8 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   pinBar.position.set(0, 0.03, -0.32);
   harpGroup.add(pinBar);
 
-  // 24 Pairs of taut strings (48 total) via InstancedMesh
-  const stringCount = PIANO_KEYS.length;
+  // Taut strings (1 per key) via InstancedMesh
+  const stringCount = kbKeys.length;
   const stringGeo = track(new THREE.CylinderGeometry(0.0085, 0.0085, 1, 6));
   stringGeo.rotateX(Math.PI / 2);
   const stringMat = track(
@@ -220,8 +227,8 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   const stringStates = new Float32Array(stringCount);
 
   for (let i = 0; i < stringCount; i++) {
-    const k = PIANO_KEYS[i];
-    const t = i / (stringCount - 1);
+    const k = kbKeys[i];
+    const t = i / Math.max(1, stringCount - 1);
     const len = 3.15 - t * 1.9;
     _pos.set(k.x * 0.96, 0.068, -0.32 - len / 2);
     _quat.identity();
@@ -235,11 +242,11 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   stringMeshes.computeBoundingSphere();
   harpGroup.add(stringMeshes);
 
-  // 24 brass tuning pins via InstancedMesh
+  // Brass tuning pins via InstancedMesh
   const pinGeo = track(new THREE.CylinderGeometry(0.016, 0.016, 0.08, 8));
   const pinInst = new THREE.InstancedMesh(pinGeo, brassMat, stringCount);
   for (let i = 0; i < stringCount; i++) {
-    const k = PIANO_KEYS[i];
+    const k = kbKeys[i];
     _pos.set(k.x * 0.96, 0.08, -0.32);
     _quat.identity();
     _scale.set(1, 1, 1);
@@ -302,7 +309,7 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   group.add(trimBar);
 
   // Cheek blocks flanking left and right of keys
-  const cheekW = (bodyW - KEYBOARD_TOTAL_WIDTH) / 2 - 0.015;
+  const cheekW = (bodyW - kbWidth) / 2 - 0.015;
   const cheekGeo = track(new THREE.BoxGeometry(cheekW, 0.24, WHITE_KEY_LENGTH + 0.16));
   const leftCheek = new THREE.Mesh(cheekGeo, ebonyLacquerMat);
   leftCheek.position.set(-halfW + cheekW / 2, keybedY + 0.1, WHITE_KEY_LENGTH / 2 + 0.04);
@@ -317,7 +324,7 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   group.add(rightCheek);
 
   // Fallboard behind the keys with brass crest nameplate
-  const fallboardGeo = track(new THREE.BoxGeometry(KEYBOARD_TOTAL_WIDTH + 0.06, 0.34, 0.12));
+  const fallboardGeo = track(new THREE.BoxGeometry(kbWidth + 0.06, 0.34, 0.12));
   const fallboard = new THREE.Mesh(fallboardGeo, ebonyLacquerMat);
   fallboard.position.set(0, keybedY + 0.26, -0.06);
   fallboard.receiveShadow = true;
@@ -340,7 +347,7 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   group.add(nameplate);
 
   // Crimson wool felt strip resting at the back edge of keys
-  const feltGeo = track(new THREE.BoxGeometry(KEYBOARD_TOTAL_WIDTH + 0.02, 0.028, 0.055));
+  const feltGeo = track(new THREE.BoxGeometry(kbWidth + 0.02, 0.028, 0.055));
   const feltRail = new THREE.Mesh(feltGeo, crimsonFeltMat);
   feltRail.position.set(0, keybedY + WHITE_KEY_HEIGHT + 0.008, 0.025);
   group.add(feltRail);
@@ -453,8 +460,8 @@ export function createGrandPiano(maxAnisotropy: number): GrandPianoRig {
   const hitProxies: THREE.Mesh[] = [];
   const legendMeshes: THREE.Mesh[] = [];
 
-  for (let i = 0; i < PIANO_KEYS.length; i++) {
-    const spec = PIANO_KEYS[i];
+  for (let i = 0; i < kbKeys.length; i++) {
+    const spec = kbKeys[i];
     const pivot = new THREE.Group();
     pivot.position.set(
       spec.x,
