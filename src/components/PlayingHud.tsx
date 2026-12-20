@@ -103,11 +103,11 @@ export function PlayingHud({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none">
-      {/* Live Chord & Sing-Along Lyric Cue (visible on desktop & compact on mobile) */}
+      {/* Live Chord & Sing-Along Lyric Cue (top-center on desktop, neatly below score row on mobile) */}
       {activeCue && (
         <div
           data-testid="chord-lyric-cue"
-          className="fixed top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-1.5 rounded-lg panel-ebony max-w-[48vw] md:max-w-[52vw] pointer-events-none"
+          className="fixed top-[106px] md:top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-1 md:py-1.5 rounded-lg panel-ebony max-w-[90vw] md:max-w-[46vw] pointer-events-none"
         >
           <span className="font-num text-xs md:text-sm font-semibold text-[#ecd194] shrink-0">
             {activeCue.chord}
@@ -124,9 +124,9 @@ export function PlayingHud({
       )}
 
       {/* Top-Left Compact Score Cluster */}
-      <div className="absolute top-4 left-4 md:top-5 md:left-6 pointer-events-auto">
+      <div className="absolute top-4 left-3 md:top-5 md:left-6 pointer-events-auto">
         {playMode !== 'free' ? (
-          <div className="panel-ebony rounded-xl px-4 py-2.5 min-w-[210px]">
+          <div className="panel-ebony rounded-xl px-3 md:px-4 py-2 md:py-2.5 min-w-[146px] md:min-w-[210px]">
             <div className="flex items-baseline justify-between gap-4">
               <div>
                 <div className="text-[11px] text-[#b8aa99]">得分</div>
@@ -248,16 +248,18 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Multi-Key Simultaneous Chord / Keycap Hints (anchored cleanly below keys, never blocking falling notes) */}
+      {/* Multi-Key Simultaneous Chord / Keycap Hints (open top-right on desktop, compact centered strip below chord cue on mobile) */}
       {playMode !== 'free' && targetKeys.length > 0 && (
         <div
           data-testid="target-keys-hint"
-          className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none transition-transform duration-100 ${
-            dockOpen ? 'bottom-[88px] md:bottom-[92px]' : 'bottom-[46px]'
-          } ${targetReady ? 'scale-105' : 'scale-100'}`}
+          className={`fixed top-[146px] left-1/2 -translate-x-1/2 md:top-[74px] md:left-auto md:right-6 md:translate-x-0 flex flex-col items-center md:items-end gap-1.5 pointer-events-none max-w-[92vw] md:max-w-[360px] transition-transform duration-100 ${
+            targetReady
+              ? 'scale-105 origin-top md:origin-top-right'
+              : 'scale-100 origin-top md:origin-top-right'
+          }`}
         >
           <div
-            className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold tracking-wider ${
+            className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold tracking-wider whitespace-nowrap ${
               targetKeys.length >= 2
                 ? targetReady
                   ? 'bg-[#f2ca68] text-[#18120c] shadow-[0_0_16px_rgba(242,202,104,0.65)]'
@@ -267,13 +269,13 @@ export function PlayingHud({
           >
             {chordLabel}
           </div>
-          <div className="flex items-center gap-1.5 md:gap-2">
+          <div className="flex flex-wrap items-center justify-center md:justify-end gap-1 md:gap-1.5">
             {targetKeys.map((tk, idx) => (
-              <div key={tk.midi} className="flex items-center gap-1.5 md:gap-2">
+              <div key={tk.midi} className="flex items-center gap-1 md:gap-1.5">
                 {idx > 0 && (
                   <span
                     aria-hidden="true"
-                    className={`font-num text-lg font-bold ${
+                    className={`font-num text-sm md:text-base font-bold ${
                       targetReady ? 'text-[#ffe494]' : 'text-[#c49f52]'
                     }`}
                     style={{ textShadow: '0 2px 10px rgba(0,0,0,0.85)' }}
@@ -282,25 +284,25 @@ export function PlayingHud({
                   </span>
                 )}
                 <div
-                  className={`flex flex-col items-center justify-center min-w-[54px] md:min-w-[62px] px-2.5 py-1.5 rounded-xl border-2 transition-all duration-100 ${
+                  className={`flex flex-col items-center justify-center min-w-[44px] md:min-w-[54px] px-2 py-1 md:py-1.5 rounded-xl border-2 transition-all duration-100 ${
                     tk.isBlack
                       ? targetReady
-                        ? 'bg-[#0e2d40] border-[#78dcff] text-[#d8f6ff] shadow-[0_0_24px_rgba(95,208,255,0.75)]'
-                        : 'bg-[#10222f]/95 border-[#52b8e8]/75 text-[#bfeaff] shadow-[0_0_12px_rgba(82,184,232,0.35)]'
+                        ? 'bg-[#0e2d40] border-[#78dcff] text-[#d8f6ff] shadow-[0_0_20px_rgba(95,208,255,0.72)]'
+                        : 'bg-[#10222f]/95 border-[#52b8e8]/75 text-[#bfeaff] shadow-[0_0_10px_rgba(82,184,232,0.3)]'
                       : targetReady
-                        ? 'bg-[#382a10] border-[#ffe184] text-[#fff6d6] shadow-[0_0_26px_rgba(255,215,102,0.78)]'
-                        : 'bg-[#21190f]/95 border-[#d9b25f]/80 text-[#f8e7b8] shadow-[0_0_12px_rgba(217,178,95,0.3)]'
+                        ? 'bg-[#382a10] border-[#ffe184] text-[#fff6d6] shadow-[0_0_22px_rgba(255,215,102,0.75)]'
+                        : 'bg-[#21190f]/95 border-[#d9b25f]/80 text-[#f8e7b8] shadow-[0_0_10px_rgba(217,178,95,0.28)]'
                   }`}
                 >
-                  <span className="font-num text-xl md:text-2xl font-bold leading-none">
+                  <span className="font-num text-base md:text-xl font-bold leading-none">
                     {tk.keyLabel}
                   </span>
                   <span
-                    className={`text-[10px] md:text-[11px] font-medium mt-0.5 leading-none ${
+                    className={`text-[9px] md:text-[10px] font-medium mt-0.5 leading-none whitespace-nowrap ${
                       tk.isBlack ? 'text-[#8fd9fa]' : 'text-[#dfc481]'
                     }`}
                   >
-                    {tk.name} · {tk.solfege}
+                    {tk.name}·{tk.solfege}
                   </span>
                 </div>
               </div>
